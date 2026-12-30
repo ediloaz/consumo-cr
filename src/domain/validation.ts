@@ -64,7 +64,11 @@ function parseNumber(value: FieldValue): NumberValidation {
   const text = value.trim();
   if (text === "") return { ok: false, error: "required" };
   if (!DECIMAL_PATTERN.test(text)) return { ok: false, error: "notANumber" };
-  return { ok: true, value: Number(text.replace(",", ".")) };
+  // Hundreds of digits still match the pattern but overflow to Infinity.
+  const number = Number(text.replace(",", "."));
+  return Number.isFinite(number)
+    ? { ok: true, value: number }
+    : { ok: false, error: "notANumber" };
 }
 
 function validateNumber(value: FieldValue, rule: FieldRule): NumberValidation {

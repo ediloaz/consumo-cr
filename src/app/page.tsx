@@ -1,4 +1,4 @@
-import { Calculator } from "@/components/calculator/calculator";
+import { CalculatorApp } from "@/components/calculator-app/calculator-app";
 import { configForAppliance } from "@/components/calculator/state";
 import { DEFAULT_APPLIANCE_SLUG } from "@/data/appliances";
 
@@ -17,7 +17,9 @@ export default function Home() {
           colones al instante. Después descubrí cuánto podés ahorrar.
         </p>
       </div>
-      <Calculator initialConfig={configForAppliance(DEFAULT_APPLIANCE_SLUG)} />
+      <CalculatorApp
+        initialConfig={configForAppliance(DEFAULT_APPLIANCE_SLUG)}
+      />
     </div>
   );
 }

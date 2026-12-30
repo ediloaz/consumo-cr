@@ -8,7 +8,7 @@ import type { CalculatorView } from "./state";
 
 export const RESULTS_ID = "resultados";
 
-function usageSummary(usage: UsageInput): string {
+export function usageSummary(usage: UsageInput): string {
   const parts =
     usage.mode === "power"
       ? [

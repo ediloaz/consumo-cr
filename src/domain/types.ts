@@ -46,6 +46,15 @@ export interface SavingsResult {
   percent: number;
 }
 
+/** One appliance as the calculator holds it: what a share link carries. */
+export interface ApplianceConfig {
+  applianceSlug: string;
+  usage: UsageInput;
+  pricePerKwh: number;
+  /** Simulated reduction. When missing, the calculator suggests a quarter less. */
+  savingsTarget?: SavingsTarget;
+}
+
 export interface HouseholdItem {
   id: string;
   applianceSlug: string;

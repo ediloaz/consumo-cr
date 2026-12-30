@@ -128,6 +128,7 @@ describe("validateUsage — invalid drafts", () => {
     ["letters", "watts", "abc", "notANumber"],
     ["scientific notation", "watts", "1e3", "notANumber"],
     ["two separators", "watts", "1.000,5", "notANumber"],
+    ["too many digits", "watts", "9".repeat(400), "notANumber"],
   ];
 
   it.each(cases)("%s in %s → %s", (_, field, input, code) => {

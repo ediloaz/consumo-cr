@@ -2,7 +2,7 @@
 
 import { formatCrc } from "@/domain/format";
 import { ArrowDown } from "lucide-react";
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
 import { AppliancePicker } from "./appliance-picker";
 import { ResultsPanel } from "./results-panel";
 import { SavingsPanel } from "./savings-panel";
@@ -25,9 +25,15 @@ export interface CalculatorProps {
   initialConfig: CalculatorConfig;
   /** Every edit reports the valid configuration, or `null` while a field has an error. */
   onConfigChange?: (config: CalculatorConfig | null) => void;
+  /** What to do with the result (save it, share it), below the savings. */
+  actions?: ReactNode;
 }
 
-export function Calculator({ initialConfig, onConfigChange }: CalculatorProps) {
+export function Calculator({
+  initialConfig,
+  onConfigChange,
+  actions,
+}: CalculatorProps) {
   const [state, setState] = useState(() => initialState(initialConfig));
   const view = useMemo(() => deriveView(state), [state]);
   const ids = {
@@ -100,6 +106,7 @@ export function Calculator({ initialConfig, onConfigChange }: CalculatorProps) {
           }
           onPercent={(percent) => update(setCutPercent(state, percent))}
         />
+        {actions}
         <p className="px-1 text-xs text-ink-muted">
           Los resultados son estimaciones basadas en los datos ingresados. El
           costo real puede variar según la tarifa de tu distribuidora, los

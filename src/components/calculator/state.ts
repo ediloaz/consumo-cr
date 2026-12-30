@@ -3,6 +3,7 @@ import { DEFAULT_PRICE_PER_KWH } from "@/domain/limits";
 import { simulateSavings } from "@/domain/savings";
 import type {
   Appliance,
+  ApplianceConfig,
   PowerUsage,
   SavingsResult,
   SavingsTarget,
@@ -21,13 +22,7 @@ import {
 } from "@/domain/validation";
 
 /** What the calculator starts from, and what it reports back while editing. */
-export interface CalculatorConfig {
-  applianceSlug: string;
-  usage: UsageInput;
-  pricePerKwh: number;
-  /** Simulated reduction. When missing, the calculator suggests a quarter less. */
-  savingsTarget?: SavingsTarget;
-}
+export type CalculatorConfig = ApplianceConfig;
 
 export type FieldDrafts = Record<UsageField, string>;
 
@@ -292,6 +287,35 @@ function targetOf(control: TimeSavings | PercentSavings): SavingsTarget {
     return { mode: "percent", percent: control.percent };
   const hours = Math.floor(control.newMinutes / 60);
   return { mode: "time", hours, minutes: control.newMinutes - hours * 60 };
+}
+
+/** What the calculator reports for `config` before any edit, savings included. */
+export function completeConfig(
+  config: CalculatorConfig,
+): CalculatorConfig | null {
+  return deriveView(initialState(config)).config;
+}
+
+function sameTarget(a?: SavingsTarget, b?: SavingsTarget): boolean {
+  if (!a || !b) return a === b;
+  if (a.mode === "percent")
+    return b.mode === "percent" && a.percent === b.percent;
+  return (
+    b.mode === "time" && a.hours * 60 + a.minutes === b.hours * 60 + b.minutes
+  );
+}
+
+/**
+ * Leaves the simulated reduction out when it is the one the calculator
+ * suggests anyway: a share link without it opens the same screen, shorter.
+ */
+export function withoutSuggestedSavings(
+  config: CalculatorConfig,
+): CalculatorConfig {
+  const { savingsTarget, ...rest } = config;
+  return sameTarget(savingsTarget, completeConfig(rest)?.savingsTarget)
+    ? rest
+    : config;
 }
 
 /** Everything the UI shows, derived from the form state on every render. */
