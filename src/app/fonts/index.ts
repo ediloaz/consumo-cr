@@ -14,10 +14,10 @@ export const spaceGrotesk = localFont({
   adjustFontFallback: "Arial",
 });
 
-/** Text face: interface and body copy. */
+/** Text face: interface and body copy. Trimmed to the weights in use. */
 export const inter = localFont({
   src: "./inter-latin-wght.woff2",
-  weight: "100 900",
+  weight: "400 600",
   style: "normal",
   display: "swap",
   variable: "--font-inter",

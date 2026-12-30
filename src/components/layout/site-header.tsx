@@ -7,6 +7,8 @@ export function SiteHeader() {
     <header className="mx-auto flex w-full max-w-page items-center justify-between gap-4 px-4 pt-4 sm:px-6 sm:pt-6">
       <Link
         href="/"
+        // Above the fold on every page: a viewport prefetch would compete with the page's own load.
+        prefetch={false}
         aria-label={`${SITE_NAME}, inicio`}
         className="-m-1 rounded-md p-1"
       >

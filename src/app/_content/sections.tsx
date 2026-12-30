@@ -121,6 +121,7 @@ export function Breadcrumbs({ current }: { current: string }) {
         <li className="flex items-center gap-1">
           <Link
             href="/"
+            prefetch={false}
             className="inline-flex min-h-tap items-center rounded-xs font-medium text-primary underline-offset-4 hover:text-primary-hover hover:underline"
           >
             Inicio
