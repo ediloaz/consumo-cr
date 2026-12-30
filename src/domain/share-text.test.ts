@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { formatCrc } from "./format";
+import { simulateSavings } from "./savings";
 import { buildShareText } from "./share-text";
+import { calculateApplianceCost, resolveTariff } from "./tariff";
 import type { ApplianceConfig, PowerUsage } from "./types";
 
 const SITE = "https://consumo.ediloaz.com";
@@ -19,7 +22,7 @@ const AIR_USAGE: PowerUsage = {
 const air = (overrides: Partial<ApplianceConfig> = {}): ApplianceConfig => ({
   applianceSlug: "aire-acondicionado",
   usage: AIR_USAGE,
-  pricePerKwh: 100,
+  tariff: { kind: "flat", pricePerKwh: 100 },
   ...overrides,
 });
 
@@ -86,7 +89,7 @@ describe("buildShareText", () => {
       text({
         applianceSlug: "ducha-electrica",
         usage: { ...AIR_USAGE, watts: 5500, hours: 0, minutes: 10 },
-        pricePerKwh: 100,
+        tariff: { kind: "flat", pricePerKwh: 100 },
         savingsTarget: { mode: "time", hours: 0, minutes: 7 },
       }),
     ).toBe(
@@ -103,7 +106,7 @@ describe("buildShareText", () => {
       text({
         applianceSlug: "refrigeradora",
         usage: { mode: "monthlyKwh", monthlyKwh: 30, quantity: 1 },
-        pricePerKwh: 100,
+        tariff: { kind: "flat", pricePerKwh: 100 },
         savingsTarget: { mode: "percent", percent: 25 },
       }),
     ).toBe(
@@ -123,7 +126,7 @@ describe("buildShareText", () => {
       text({
         applianceSlug: "refrigeradora",
         usage: { mode: "monthlyKwh", monthlyKwh: 30, quantity: 2 },
-        pricePerKwh: 100,
+        tariff: { kind: "flat", pricePerKwh: 100 },
       }),
     ).toContain(
       "Mis 2 unidades de refrigeradora consumen aproximadamente ₡6 000 al mes.",
@@ -135,7 +138,7 @@ describe("buildShareText", () => {
       text({
         applianceSlug: "bombillo-led",
         usage: { ...AIR_USAGE, watts: 10 },
-        pricePerKwh: 100,
+        tariff: { kind: "flat", pricePerKwh: 100 },
       }),
     ).toContain("Mi bombillo LED de 10 W");
     expect(text(air({ usage: { ...AIR_USAGE, watts: 12000 } }))).toContain(
@@ -147,7 +150,7 @@ describe("buildShareText", () => {
     expect(
       text(
         air({
-          pricePerKwh: 0.001,
+          tariff: { kind: "flat", pricePerKwh: 0.001 },
           savingsTarget: { mode: "time", hours: 7, minutes: 0 },
         }),
       ),
@@ -157,6 +160,28 @@ describe("buildShareText", () => {
   it("an unknown appliance still reads well", () => {
     expect(text(air({ applianceSlug: "otro" }))).toContain(
       "Mi electrodoméstico de 1000 W",
+    );
+  });
+
+  it("with a distributor, bills on the same base the calculator shows", () => {
+    const config = air({
+      tariff: { kind: "distributor", distributorId: "ice" },
+      savingsTarget: { mode: "time", hours: 6, minutes: 0 },
+    });
+    const tariff = resolveTariff(config.tariff);
+    const monthly = calculateApplianceCost(AIR_USAGE, tariff, 250).monthlyCost;
+    const yearly = simulateSavings(
+      AIR_USAGE,
+      { mode: "time", hours: 6, minutes: 0 },
+      tariff,
+      250,
+    ).yearlySaving;
+    const message = plain(buildShareText(config, SITE, 250));
+    expect(message).toContain(
+      `aproximadamente ${plain(formatCrc(monthly))} al mes.`,
+    );
+    expect(message).toContain(
+      `podría ahorrar ${plain(formatCrc(yearly))} al año.`,
     );
   });
 });

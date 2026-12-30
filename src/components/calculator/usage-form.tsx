@@ -21,16 +21,12 @@ import {
   type CalculatorState,
   type CalculatorView,
 } from "./state";
+import { TariffPicker } from "./tariff-picker";
 
 const MODE_OPTIONS = [
   { value: "power", label: "Potencia", icon: Gauge },
   { value: "monthlyKwh", label: "kWh mensuales", icon: Tag },
 ] as const;
-
-const LINK = "font-medium text-primary hover:text-primary-hover";
-const ARESEP_URL = "https://aresep.go.cr/electricidad/tarifas/";
-const CNFL_CALCULATOR_URL =
-  "https://www.cnfl.go.cr/interes/eficiencia-energetica/servicios-de-sensibilizacion-ee/calculadora-energetica";
 
 export interface UsageFormProps {
   state: CalculatorState;
@@ -38,6 +34,7 @@ export interface UsageFormProps {
   headingId: string;
   onField: (field: UsageField, text: string) => void;
   onMode: (mode: UsageMode) => void;
+  onDistributor: (distributorId: string | null) => void;
   onPrice: (text: string) => void;
   onReset: () => void;
 }
@@ -57,6 +54,7 @@ export function UsageForm({
   headingId,
   onField,
   onMode,
+  onDistributor,
   onPrice,
   onReset,
 }: UsageFormProps) {
@@ -202,29 +200,12 @@ export function UsageForm({
       </div>
 
       <div className="mt-6 border-t border-line pt-5">
-        <NumberField
-          label="Tarifa de ejemplo"
-          unit="₡/kWh"
-          unitName="colones por kilovatio hora"
-          inputMode="decimal"
-          value={state.price}
-          onValueChange={onPrice}
-          error={view.priceError ? errorMessage(view.priceError) : undefined}
-          controlClassName="max-w-[calc(50%-0.375rem)] sm:max-w-[calc(50%-0.5rem)]"
-          hint={
-            <>
-              No es una tarifa oficial vigente. Podés consultar el precio del
-              kWh en tu recibo eléctrico o en las tarifas oficiales de tu
-              empresa distribuidora.{" "}
-              <ExternalLink href={ARESEP_URL} className={LINK}>
-                Tarifas de ARESEP
-              </ExternalLink>{" "}
-              ·{" "}
-              <ExternalLink href={CNFL_CALCULATOR_URL} className={LINK}>
-                Calculadora energética de la CNFL
-              </ExternalLink>
-            </>
-          }
+        <TariffPicker
+          view={view}
+          distributorId={state.distributorId}
+          price={state.price}
+          onDistributor={onDistributor}
+          onPrice={onPrice}
         />
       </div>
 

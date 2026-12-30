@@ -1,7 +1,14 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
+import { getDistributor } from "@/data/tariffs";
+import { formatCrc } from "@/domain/format";
+import { calculateBill } from "@/domain/tariff";
+import type { FlatTariff } from "@/domain/types";
 import { Calculator } from "./calculator";
 import { configForAppliance } from "./state";
+
+/** The acceptance cases run on a flat ₡100 rate ("Otra"). */
+const FLAT_100: FlatTariff = { kind: "flat", pricePerKwh: 100 };
 
 // es-CR groups thousands with a non-breaking space: compare with plain spaces.
 function text(element: HTMLElement): string {
@@ -13,7 +20,10 @@ function renderHome(
 ) {
   render(
     <Calculator
-      initialConfig={configForAppliance("aire-acondicionado")}
+      initialConfig={{
+        ...configForAppliance("aire-acondicionado"),
+        tariff: FLAT_100,
+      }}
       onConfigChange={onConfigChange}
     />,
   );
@@ -101,7 +111,12 @@ describe("Calculator", () => {
 
   test("an invalid entry shows its error and never NaN", () => {
     const { container } = render(
-      <Calculator initialConfig={configForAppliance("aire-acondicionado")} />,
+      <Calculator
+        initialConfig={{
+          ...configForAppliance("aire-acondicionado"),
+          tariff: FLAT_100,
+        }}
+      />,
     );
     type(/Potencia/, "-5");
     type(/Minutos adicionales/, "abc");
@@ -174,11 +189,11 @@ describe("Calculator", () => {
 
   test("the rate changes every amount and stays when switching appliance", () => {
     renderHome();
-    type(/Tarifa de ejemplo/, "50");
+    type(/Precio por kWh/, "50");
     expect(monthlyCost()).toBe("₡12 000 al mes");
 
     fireEvent.click(screen.getByRole("radio", { name: "Ventilador" }));
-    expect(field(/Tarifa de ejemplo/)).toHaveProperty("value", "50");
+    expect(field(/Precio por kWh/)).toHaveProperty("value", "50");
   });
 
   test("Restablecer brings back the appliance defaults", () => {
@@ -205,7 +220,7 @@ describe("Calculator", () => {
         minutes: 0,
         daysPerMonth: 30,
       },
-      pricePerKwh: 100,
+      tariff: FLAT_100,
       savingsTarget: { mode: "time", hours: 4, minutes: 0 },
     });
 
@@ -226,7 +241,7 @@ describe("Calculator", () => {
             minutes: 0,
             daysPerMonth: 30,
           },
-          pricePerKwh: 100,
+          tariff: FLAT_100,
           savingsTarget: { mode: "time", hours: 2, minutes: 0 },
         }}
       />,
@@ -236,5 +251,110 @@ describe("Calculator", () => {
     expect(
       within(savings()).getByRole("slider", { name: "Nuevo uso diario" }),
     ).toHaveProperty("value", "120");
+  });
+});
+
+describe("Calculator — distributor tariffs", () => {
+  const ice = getDistributor("ice");
+  const cnfl = getDistributor("cnfl");
+  if (!ice || !cnfl) throw new Error("Missing distributors");
+  // The air conditioner (240 kWh) on top of the typical 250 kWh household.
+  const onTypicalHome = (tariff: typeof ice.tariff) =>
+    formatCrc(calculateBill(490, tariff) - calculateBill(250, tariff)).replace(
+      /[\u00a0\u202f]/g,
+      " ",
+    );
+
+  test("starts on the ICE residential tariff, with its dates and source", () => {
+    render(
+      <Calculator initialConfig={configForAppliance("aire-acondicionado")} />,
+    );
+
+    expect(screen.getByRole("radio", { name: "ICE" })).toHaveProperty(
+      "checked",
+      true,
+    );
+    expect(monthlyCost()).toBe(`${onTypicalHome(ice.tariff)} al mes`);
+    const page = text(document.body);
+    expect(page).toContain("Instituto Costarricense de Electricidad");
+    expect(page).toContain(
+      "Tarifa residencial. No incluye la residencial horaria ni la prepago.",
+    );
+    expect(page).toContain(
+      "Vigente del 1 de enero de 2026 al 31 de diciembre de 2026",
+    );
+    expect(
+      screen.getByRole("link", { name: /Resolución RE-0072-IE-2025/ }),
+    ).toBeDefined();
+    expect(page).toContain("Sobre un hogar típico de 250 kWh al mes");
+    expect(page).toContain(
+      "el kWh adicional te cuesta ₡99,70, en el bloque de 371 kWh y más.",
+    );
+    // The help and the official links stay, whatever is chosen.
+    expect(
+      screen.getByRole("link", { name: /Tarifas de ARESEP/ }),
+    ).toBeDefined();
+    expect(page).not.toContain("Tarifa de ejemplo");
+    expect(page).not.toContain("No es una tarifa oficial vigente");
+  });
+
+  test("CNFL, ICE and JASEC first; the other five on demand", () => {
+    render(
+      <Calculator initialConfig={configForAppliance("aire-acondicionado")} />,
+    );
+    const group = screen.getByRole("group", {
+      name: "Tu distribuidora eléctrica",
+    });
+    const names = () =>
+      within(group)
+        .getAllByRole("radio")
+        .map((radio) => radio.getAttribute("value"));
+    expect(names()).toEqual(["cnfl", "ice", "jasec", "otra"]);
+
+    fireEvent.click(
+      within(group).getByRole("button", { name: /Más distribuidoras/ }),
+    );
+    expect(names()).toHaveLength(9);
+    fireEvent.click(within(group).getByRole("radio", { name: "Coopesantos" }));
+    fireEvent.click(
+      within(group).getByRole("button", { name: /Menos distribuidoras/ }),
+    );
+    // The chosen one stays in sight when the list folds.
+    expect(names()).toEqual(["cnfl", "ice", "jasec", "coopesantos", "otra"]);
+  });
+
+  test("Otra brings the typed rate back, and a distributor bills by blocks", () => {
+    render(
+      <Calculator initialConfig={configForAppliance("aire-acondicionado")} />,
+    );
+    fireEvent.click(screen.getByRole("radio", { name: "Otra" }));
+    expect(field(/Precio por kWh/)).toHaveProperty("value", "100");
+    expect(monthlyCost()).toBe("₡24 000 al mes");
+    type(/Precio por kWh/, "50");
+    expect(monthlyCost()).toBe("₡12 000 al mes");
+
+    fireEvent.click(screen.getByRole("radio", { name: "CNFL" }));
+    expect(
+      screen.queryByRole("textbox", { name: /Precio por kWh/ }),
+    ).toBeNull();
+    expect(monthlyCost()).toBe(`${onTypicalHome(cnfl.tariff)} al mes`);
+
+    fireEvent.click(screen.getByRole("radio", { name: "Otra" }));
+    expect(field(/Precio por kWh/)).toHaveProperty("value", "50");
+  });
+
+  test("with Mi hogar, the appliance is billed on top of the rest of it", () => {
+    render(
+      <Calculator
+        initialConfig={configForAppliance("aire-acondicionado")}
+        base={{ kWh: 100, fromHousehold: true }}
+      />,
+    );
+    const page = text(document.body);
+    expect(page).toContain("Con el resto de Mi hogar (100 kWh al mes)");
+    expect(page).toContain("lleva el consumo a 340 kWh al mes");
+    expect(monthlyCost()).toBe(
+      `${formatCrc(calculateBill(340, ice.tariff) - calculateBill(100, ice.tariff)).replace(/[\u00a0\u202f]/g, " ")} al mes`,
+    );
   });
 });

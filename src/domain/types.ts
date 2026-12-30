@@ -46,11 +46,49 @@ export interface SavingsResult {
   percent: number;
 }
 
+/** One block of a residential tariff, as the regulator's schedule lists it. */
+export interface TariffBlock {
+  /** Last kWh of the block (0-140 ends at 140); `null` for the open "y más" block. */
+  upToKwh: number | null;
+  /** ₡ for each kWh that falls inside the block; a minimum-charge block has none. */
+  pricePerKwh?: number;
+  /**
+   * ₡ billed once for a month that ends in this block. A block without one
+   * keeps the charge of the blocks below it, as a 0-30 kWh minimum charge does.
+   */
+  fixedCharge?: number;
+}
+
+/** Each kWh pays the price of its own block, plus one fixed charge. */
+export interface BlockTariff {
+  kind: "blocks";
+  blocks: readonly TariffBlock[];
+}
+
+/** One price for every kWh: the rate someone types in. */
+export interface FlatTariff {
+  kind: "flat";
+  pricePerKwh: number;
+}
+
+export type Tariff = BlockTariff | FlatTariff;
+
+/** What gets picked, saved and shared: a distributor, or a flat rate of one's own. */
+export type TariffChoice =
+  { kind: "distributor"; distributorId: string } | FlatTariff;
+
+/** Monthly kWh an appliance is added on top of, so it is billed in the block it reaches. */
+export interface CostBase {
+  kWh: number;
+  /** `true` for the rest of Mi hogar, `false` for the typical household. */
+  fromHousehold: boolean;
+}
+
 /** One appliance as the calculator holds it: what a share link carries. */
 export interface ApplianceConfig {
   applianceSlug: string;
   usage: UsageInput;
-  pricePerKwh: number;
+  tariff: TariffChoice;
   /** Simulated reduction. When missing, the calculator suggests a quarter less. */
   savingsTarget?: SavingsTarget;
 }

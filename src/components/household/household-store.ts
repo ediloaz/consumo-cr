@@ -1,6 +1,7 @@
 import {
   EMPTY_HOUSEHOLD,
   HOUSEHOLD_STORAGE_KEY,
+  LEGACY_HOUSEHOLD_STORAGE_KEY,
   parseStoredHousehold,
   serializeHousehold,
   type StoredHousehold,
@@ -32,6 +33,7 @@ const SERVER_SNAPSHOT: HouseholdSnapshot = {
  * blocked (even reading `window.localStorage` can throw) or full never breaks
  * the page: the household keeps working in memory and the snapshot says it
  * is not being saved. Other tabs are followed through the `storage` event.
+ * What an older version saved is read until the next save moves it over.
  */
 export function createHouseholdStore(
   getStorage: () => Storage,
@@ -41,7 +43,10 @@ export function createHouseholdStore(
 
   const read = (): HouseholdSnapshot => {
     try {
-      const raw = getStorage().getItem(HOUSEHOLD_STORAGE_KEY);
+      const storage = getStorage();
+      const raw =
+        storage.getItem(HOUSEHOLD_STORAGE_KEY) ??
+        storage.getItem(LEGACY_HOUSEHOLD_STORAGE_KEY);
       return { household: parseStoredHousehold(raw), persistent: true };
     } catch {
       return { household: EMPTY_HOUSEHOLD, persistent: false };
@@ -56,7 +61,11 @@ export function createHouseholdStore(
   };
 
   const onStorage = (event: StorageEvent) => {
-    if (event.key === HOUSEHOLD_STORAGE_KEY || event.key === null)
+    if (
+      event.key === HOUSEHOLD_STORAGE_KEY ||
+      event.key === LEGACY_HOUSEHOLD_STORAGE_KEY ||
+      event.key === null
+    )
       publish(read());
   };
 
@@ -83,10 +92,9 @@ export function createHouseholdStore(
     save(household) {
       let persistent = true;
       try {
-        getStorage().setItem(
-          HOUSEHOLD_STORAGE_KEY,
-          serializeHousehold(household),
-        );
+        const storage = getStorage();
+        storage.setItem(HOUSEHOLD_STORAGE_KEY, serializeHousehold(household));
+        storage.removeItem(LEGACY_HOUSEHOLD_STORAGE_KEY);
       } catch {
         persistent = false;
       }
@@ -95,7 +103,9 @@ export function createHouseholdStore(
     clear() {
       let persistent = true;
       try {
-        getStorage().removeItem(HOUSEHOLD_STORAGE_KEY);
+        const storage = getStorage();
+        storage.removeItem(HOUSEHOLD_STORAGE_KEY);
+        storage.removeItem(LEGACY_HOUSEHOLD_STORAGE_KEY);
       } catch {
         persistent = false;
       }

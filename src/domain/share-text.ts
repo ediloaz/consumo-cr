@@ -1,8 +1,14 @@
 import { getAppliance } from "@/data/appliances";
 import { formatCrc, formatPercent } from "./format";
 import { simulateSavings } from "./savings";
-import type { ApplianceConfig, SavingsTarget, UsageInput } from "./types";
-import { calculateUsage, dailyHoursOf } from "./usage";
+import { calculateApplianceCost, resolveTariff } from "./tariff";
+import type {
+  ApplianceConfig,
+  SavingsTarget,
+  Tariff,
+  UsageInput,
+} from "./types";
+import { dailyHoursOf } from "./usage";
 
 // A message reads "de 1000 W", as people write it; from 10 000 up it groups.
 const textNumber = new Intl.NumberFormat("es-CR", {
@@ -69,10 +75,11 @@ function subject(name: string, usage: UsageInput): string {
 function savingsLine(
   usage: UsageInput,
   target: SavingsTarget | undefined,
-  pricePerKwh: number,
+  tariff: Tariff,
+  baseKwh: number,
 ): string | null {
   if (!target) return null;
-  const { yearlySaving } = simulateSavings(usage, target, pricePerKwh);
+  const { yearlySaving } = simulateSavings(usage, target, tariff, baseKwh);
   if (Math.round(yearlySaving) < 1) return null;
   const amount = `podría ahorrar ${formatCrc(yearlySaving)} al año.`;
 
@@ -89,21 +96,24 @@ function savingsLine(
 
 /**
  * The message to share one appliance: its monthly cost, the saving when a
- * reduction is simulated, and the site address. Nothing of the household goes
- * in it.
+ * reduction is simulated, and the site address. Amounts are billed on
+ * `baseKwh`, the base the calculator shows them on; nothing of the household
+ * goes in the text.
  */
 export function buildShareText(
   config: ApplianceConfig,
   siteUrl: string,
+  baseKwh = 0,
 ): string {
-  const { usage, pricePerKwh } = config;
+  const { usage } = config;
+  const tariff = resolveTariff(config.tariff);
   const name = lowerFirst(
     getAppliance(config.applianceSlug)?.name ?? "electrodoméstico",
   );
-  const { monthlyCost } = calculateUsage(usage, pricePerKwh);
+  const { monthlyCost } = calculateApplianceCost(usage, tariff, baseKwh);
   return [
     `${subject(name, usage)} aproximadamente ${formatCrc(monthlyCost)} al mes.`,
-    savingsLine(usage, config.savingsTarget, pricePerKwh),
+    savingsLine(usage, config.savingsTarget, tariff, baseKwh),
     `Calculá el consumo de tus electrodomésticos en: ${siteUrl}`,
   ]
     .filter(Boolean)

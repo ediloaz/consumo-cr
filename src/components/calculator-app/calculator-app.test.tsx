@@ -1,8 +1,15 @@
-import { configForAppliance } from "@/components/calculator/state";
+import {
+  configForAppliance,
+  type CalculatorConfig,
+} from "@/components/calculator/state";
+import { getDistributor } from "@/data/tariffs";
+import { formatCrc } from "@/domain/format";
 import {
   HOUSEHOLD_STORAGE_KEY,
+  LEGACY_HOUSEHOLD_STORAGE_KEY,
   serializeHousehold,
 } from "@/domain/household-storage";
+import { calculateBill } from "@/domain/tariff";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { hydrateRoot, type Root } from "react-dom/client";
 import { renderToString } from "react-dom/server";
@@ -21,18 +28,38 @@ function text(element: Element): string {
   return (element.textContent ?? "").replace(/[\u00a0\u202f]/g, " ");
 }
 
-const AIR_CONFIG = configForAppliance("aire-acondicionado");
+/** What the page starts on: the air conditioner, on the ICE tariff. */
+const PAGE_CONFIG = configForAppliance("aire-acondicionado");
+/** The acceptance cases run on a flat ₡100 rate ("Otra"). */
+const AIR_CONFIG: CalculatorConfig = {
+  ...PAGE_CONFIG,
+  tariff: { kind: "flat", pricePerKwh: 100 },
+};
 
-function renderApp() {
-  return render(<CalculatorApp initialConfig={AIR_CONFIG} />);
+function renderApp(config: CalculatorConfig = AIR_CONFIG) {
+  return render(<CalculatorApp initialConfig={config} />);
 }
+
+const plain = (value: string) => value.replace(/[\u00a0\u202f]/g, " ");
+const ICE = getDistributor("ice")!.tariff;
+const CNFL = getDistributor("cnfl")!.tariff;
+/** The air conditioner (240 kWh) on top of the typical 250 kWh household. */
+const ICE_DEFAULT = plain(
+  formatCrc(calculateBill(490, ICE) - calculateBill(250, ICE)),
+);
 
 const field = (name: RegExp) => screen.getByRole("textbox", { name });
 const type = (name: RegExp, value: string) =>
   fireEvent.change(field(name), { target: { value } });
 const click = (name: string | RegExp) =>
   fireEvent.click(screen.getByRole("button", { name }));
+const pick = (name: string) =>
+  fireEvent.click(screen.getByRole("radio", { name }));
 const household = () => screen.getByRole("region", { name: "Mi hogar" });
+const commonTariff = () =>
+  within(household()).getByRole("combobox", { name: "Tarifa común" });
+const commonPrice = () =>
+  within(household()).getByRole("textbox", { name: /Precio por kWh/ });
 const results = () =>
   screen.getByRole("region", { name: "Costo mensual estimado" });
 const items = () =>
@@ -52,7 +79,7 @@ function seed(data: string) {
 }
 
 const SAVED = serializeHousehold({
-  pricePerKwh: 100,
+  tariff: { kind: "flat", pricePerKwh: 100 },
   items: [
     {
       id: "fan",
@@ -122,26 +149,62 @@ describe("Mi hogar", () => {
   test("the common rate changes every amount", () => {
     renderApp();
     click("Agregar a Mi hogar");
-    type(/Tarifa común/, "50");
+    fireEvent.change(commonPrice(), { target: { value: "50" } });
     expect(text(household())).toContain("Total al mes₡12 000");
 
-    type(/Tarifa común/, "-1");
+    fireEvent.change(commonPrice(), { target: { value: "-1" } });
     expect(text(household())).toContain("No puede ser negativo.");
     expect(text(household())).toContain("Total al mes₡12 000");
   });
 
-  test("an empty household takes the rate in use; later ones keep the common rate", () => {
+  test("a distributor as common tariff bills the whole household by blocks", () => {
     renderApp();
-    type(/Tarifa de ejemplo/, "120");
-    click("Agregar a Mi hogar");
-    expect(field(/Tarifa común/)).toHaveProperty("value", "120");
+    click("Agregar a Mi hogar"); // 240 kWh
+    addPower("300", "8", "0"); // 72 kWh
+    fireEvent.change(commonTariff(), { target: { value: "cnfl" } });
 
-    type(/Tarifa de ejemplo/, "80");
-    click("Agregar a Mi hogar");
-    expect(field(/Tarifa común/)).toHaveProperty("value", "120");
-    expect(text(document.body)).toContain(
-      "que usa su tarifa común de ₡120/kWh",
+    const panel = text(household());
+    expect(panel).toContain(
+      `Total al mes${plain(formatCrc(calculateBill(312, CNFL)))}`,
     );
+    expect(panel).toContain(
+      "Factura por bloques de la tarifa residencial de CNFL: con 312 kWh al mes, tu hogar llega al bloque de 301 kWh y más (₡92,27 el kWh).",
+    );
+    expect(
+      within(household()).queryByRole("textbox", { name: /Precio por kWh/ }),
+    ).toBeNull();
+
+    // Back to "Otra", the last rate returns.
+    fireEvent.change(commonTariff(), { target: { value: "otra" } });
+    expect(commonPrice()).toHaveProperty("value", "100");
+    expect(text(household())).toContain("Total al mes₡31 200");
+  });
+
+  test("an empty household takes the tariff in use; later ones keep the common tariff", () => {
+    renderApp(PAGE_CONFIG);
+    pick("CNFL");
+    click("Agregar a Mi hogar");
+    expect(commonTariff()).toHaveProperty("value", "cnfl");
+
+    pick("Otra");
+    type(/Precio por kWh/, "80");
+    click("Agregar a Mi hogar");
+    expect(commonTariff()).toHaveProperty("value", "cnfl");
+    expect(text(document.body)).toContain("que usa su tarifa común: CNFL.");
+  });
+
+  test("a household saved by the previous version still loads", () => {
+    window.localStorage.setItem(
+      LEGACY_HOUSEHOLD_STORAGE_KEY,
+      SAVED.replace('"version":2', '"version":1').replace(
+        /"tariff":\{[^}]*\}/,
+        '"pricePerKwh":120',
+      ),
+    );
+    renderApp();
+    expect(items()).toHaveLength(1);
+    expect(commonTariff()).toHaveProperty("value", "otra");
+    expect(commonPrice()).toHaveProperty("value", "120");
   });
 
   test("survives a reload", () => {
@@ -161,7 +224,7 @@ describe("Mi hogar", () => {
   });
 
   test("data of another version is not read", () => {
-    seed(SAVED.replace('"version":1', '"version":0'));
+    seed(SAVED.replace('"version":2', '"version":0'));
     renderApp();
     expect(items()).toHaveLength(0);
   });
@@ -319,7 +382,7 @@ describe("sharing", () => {
 
   test("copies a link with only what changed", async () => {
     const writeText = mockClipboard();
-    renderApp();
+    renderApp(PAGE_CONFIG);
     type(/Potencia/, "300");
     await act(async () => click("Copiar enlace"));
     expect(writeText).toHaveBeenLastCalledWith("http://localhost:3000/?w=300");
@@ -327,6 +390,17 @@ describe("sharing", () => {
     type(/Potencia/, "1000");
     await act(async () => click("Copiar enlace"));
     expect(writeText).toHaveBeenLastCalledWith("http://localhost:3000/");
+
+    pick("CNFL");
+    await act(async () => click("Copiar enlace"));
+    expect(writeText).toHaveBeenLastCalledWith("http://localhost:3000/?e=cnfl");
+  });
+
+  test("on a distributor, the message bills on top of a typical household", () => {
+    renderApp(PAGE_CONFIG);
+    expect(whatsappText()).toContain(
+      `Mi aire acondicionado de 1000 W consume aproximadamente ${ICE_DEFAULT} al mes.`,
+    );
   });
 
   test("a clipboard that fails shows the content selected", async () => {
@@ -349,7 +423,7 @@ describe("sharing", () => {
 
 describe("a shared link", () => {
   test("starts the calculator on its appliance", () => {
-    router.search = "a=ventilador&w=300&r=120";
+    router.search = "a=ventilador&w=300&r=120&t=100";
     renderApp();
 
     expect(text(within(results()).getByRole("status"))).toBe("₡7 200 al mes");
@@ -369,8 +443,31 @@ describe("a shared link", () => {
   ])("?%s opens the default calculator without errors", (query) => {
     router.search = query;
     const { container } = renderApp();
-    expect(text(within(results()).getByRole("status"))).toBe("₡24 000 al mes");
+    expect(text(within(results()).getByRole("status"))).toBe(
+      `${ICE_DEFAULT} al mes`,
+    );
     expect(container.textContent).not.toMatch(/NaN|Infinity|Revisá los datos/);
+  });
+
+  test("picks its distributor, and an old link keeps its rate", () => {
+    router.search = "e=cnfl";
+    const first = renderApp(PAGE_CONFIG);
+    expect(screen.getByRole("radio", { name: "CNFL" })).toHaveProperty(
+      "checked",
+      true,
+    );
+    expect(text(within(results()).getByRole("status"))).toBe(
+      `${plain(formatCrc(calculateBill(490, CNFL) - calculateBill(250, CNFL)))} al mes`,
+    );
+    first.unmount();
+
+    router.search = "t=120";
+    renderApp(PAGE_CONFIG);
+    expect(screen.getByRole("radio", { name: "Otra" })).toHaveProperty(
+      "checked",
+      true,
+    );
+    expect(text(within(results()).getByRole("status"))).toBe("₡28 800 al mes");
   });
 
   test("leaves Mi hogar alone", () => {
@@ -384,12 +481,19 @@ describe("a shared link", () => {
 
 describe("the prerendered page", () => {
   const prerender = () =>
-    renderToString(<CalculatorApp initialConfig={AIR_CONFIG} />);
+    renderToString(<CalculatorApp initialConfig={PAGE_CONFIG} />);
 
   test("has the default result and an empty household, whatever is saved", () => {
     seed(SAVED);
-    const html = prerender().replace(/[\u00a0\u202f]/g, " ");
-    expect(html).toContain("₡24 000");
+    // React separates text pieces with comments; they are not visible.
+    const html = prerender()
+      .replace(/[\u00a0\u202f]/g, " ")
+      .replaceAll("<!-- -->", "");
+    expect(html).toContain(ICE_DEFAULT);
+    expect(html).toContain("Instituto Costarricense de Electricidad");
+    expect(html).toContain(
+      "Vigente del 1 de enero de 2026 al 31 de diciembre de 2026",
+    );
     expect(html).toContain("Todavía no agregaste equipos");
     expect(html).toContain("https://wa.me/?text=");
   });
@@ -397,7 +501,7 @@ describe("the prerendered page", () => {
   test.each([
     ["nothing saved", null, ""],
     ["a saved household", SAVED, ""],
-    ["a saved household and a shared link", SAVED, "a=ventilador&w=300"],
+    ["a saved household and a shared link", SAVED, "a=ventilador&w=300&t=100"],
   ])("hydrates without mismatches with %s", async (_, saved, search) => {
     const container = document.createElement("div");
     container.innerHTML = prerender();
@@ -410,7 +514,7 @@ describe("the prerendered page", () => {
     await act(async () => {
       root = hydrateRoot(
         container,
-        <CalculatorApp initialConfig={AIR_CONFIG} />,
+        <CalculatorApp initialConfig={PAGE_CONFIG} />,
         { onRecoverableError: errors },
       );
     });

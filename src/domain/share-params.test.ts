@@ -5,6 +5,7 @@ import {
   serializeShareParams,
   SHARE_PARAMS,
 } from "./share-params";
+import { DEFAULT_TARIFF_CHOICE } from "./tariff";
 import type { ApplianceConfig, PowerUsage } from "./types";
 
 const AIR_USAGE: PowerUsage = {
@@ -19,7 +20,7 @@ const AIR_USAGE: PowerUsage = {
 const AIR: ApplianceConfig = {
   applianceSlug: "aire-acondicionado",
   usage: AIR_USAGE,
-  pricePerKwh: 100,
+  tariff: DEFAULT_TARIFF_CHOICE,
 };
 
 const SHOWER_DEFAULTS = {
@@ -68,7 +69,7 @@ describe("parseShareParams — valid links", () => {
       {
         applianceSlug: "ducha-electrica",
         usage: { ...SHOWER_DEFAULTS, minutes: 15 },
-        pricePerKwh: 85.5,
+        tariff: { kind: "flat", pricePerKwh: 85.5 },
       },
     ],
     [
@@ -101,7 +102,10 @@ describe("parseShareParams — valid links", () => {
     [
       "a zero rate and no reduction",
       "t=0&r=0",
-      { pricePerKwh: 0, savingsTarget: { mode: "time", hours: 8, minutes: 0 } },
+      {
+        tariff: { kind: "flat", pricePerKwh: 0 },
+        savingsTarget: { mode: "time", hours: 8, minutes: 0 },
+      },
     ],
   ])("%s", (_, query, expected) => {
     expect(parse(query)).toEqual({ ...AIR, ...expected });
@@ -111,8 +115,44 @@ describe("parseShareParams — valid links", () => {
     expect(parse("q=2", "refrigeradora")).toEqual({
       applianceSlug: "refrigeradora",
       usage: { mode: "monthlyKwh", monthlyKwh: 30, quantity: 2 },
-      pricePerKwh: 100,
+      tariff: DEFAULT_TARIFF_CHOICE,
     });
+  });
+});
+
+describe("parseShareParams — tariff", () => {
+  it.each<[string, string, ApplianceConfig["tariff"]]>([
+    ["a distributor", "e=cnfl", { kind: "distributor", distributorId: "cnfl" }],
+    [
+      "a distributor wins over a rate",
+      "e=jasec&t=50",
+      { kind: "distributor", distributorId: "jasec" },
+    ],
+    [
+      "a rate from a link shared before distributors",
+      "t=120",
+      { kind: "flat", pricePerKwh: 120 },
+    ],
+    [
+      "an unknown distributor falls back to the rate",
+      "e=xyz&t=50",
+      { kind: "flat", pricePerKwh: 50 },
+    ],
+    ["the default distributor", "e=ice", DEFAULT_TARIFF_CHOICE],
+  ])("%s", (_, query, tariff) => {
+    expect(parse(query)).toEqual({ ...AIR, tariff });
+  });
+
+  it.each<[string, ApplianceConfig["tariff"], string]>([
+    ["the default distributor", DEFAULT_TARIFF_CHOICE, ""],
+    [
+      "another distributor",
+      { kind: "distributor", distributorId: "coopesantos" },
+      "e=coopesantos",
+    ],
+    ["a flat rate, even 100", { kind: "flat", pricePerKwh: 100 }, "t=100"],
+  ])("serializes %s", (_, tariff, query) => {
+    expect(serializeShareParams({ ...AIR, tariff })).toBe(query);
   });
 });
 
@@ -132,6 +172,8 @@ describe("parseShareParams — invalid values take their default", () => {
     ["zero units", "q=0"],
     ["32 days", "d=32"],
     ["60 minutes", "n=60"],
+    ["an unknown distributor", "e=xyz"],
+    ["a repeated distributor", "e=cnfl&e=jasec"],
     ["a negative rate", "t=-1"],
     ["text as rate", "t=barato"],
     ["an unknown mode", "m=z"],
@@ -194,7 +236,11 @@ describe("serializeShareParams", () => {
     ],
     [
       "decimals with a dot",
-      { ...AIR, usage: { ...AIR_USAGE, hours: 7.5 }, pricePerKwh: 85.25 },
+      {
+        ...AIR,
+        usage: { ...AIR_USAGE, hours: 7.5 },
+        tariff: { kind: "flat", pricePerKwh: 85.25 },
+      },
       "h=7.5&t=85.25",
     ],
     [
@@ -235,7 +281,7 @@ describe("serializeShareParams", () => {
     const fridge: ApplianceConfig = {
       applianceSlug: "refrigeradora",
       usage: { mode: "monthlyKwh", monthlyKwh: 30, quantity: 2 },
-      pricePerKwh: 100,
+      tariff: DEFAULT_TARIFF_CHOICE,
     };
     expect(serializeShareParams(fridge, "refrigeradora")).toBe("q=2");
     expect(serializeShareParams(AIR, "refrigeradora")).toBe(
@@ -253,7 +299,7 @@ describe("serializeShareParams", () => {
         minutes: 15,
         daysPerMonth: 20,
       },
-      pricePerKwh: 120,
+      tariff: { kind: "flat", pricePerKwh: 120 },
       savingsTarget: { mode: "time", hours: 5, minutes: 0 },
     });
     expect(query).toBe("a=laptop&w=65&q=2&h=8&n=15&d=20&t=120&r=195");
@@ -271,7 +317,7 @@ describe("round trip", () => {
     { ...AIR, usage: { ...AIR_USAGE, watts: 2500, hours: 3, minutes: 45 } },
     {
       ...AIR,
-      pricePerKwh: 0,
+      tariff: { kind: "flat", pricePerKwh: 0 },
       savingsTarget: { mode: "time", hours: 0, minutes: 0 },
     },
     {
@@ -282,18 +328,18 @@ describe("round trip", () => {
     {
       applianceSlug: "refrigeradora",
       usage: { mode: "monthlyKwh", monthlyKwh: 44.5, quantity: 2 },
-      pricePerKwh: 98.7,
+      tariff: { kind: "flat", pricePerKwh: 98.7 },
       savingsTarget: { mode: "percent", percent: 35 },
     },
     {
       applianceSlug: "refrigeradora",
       usage: { ...AIR_USAGE, watts: 125 },
-      pricePerKwh: 100,
+      tariff: DEFAULT_TARIFF_CHOICE,
     },
     ...APPLIANCES.map((appliance) => ({
       applianceSlug: appliance.slug,
       usage: { ...appliance.defaults, quantity: 3 },
-      pricePerKwh: 110,
+      tariff: { kind: "flat" as const, pricePerKwh: 110 },
     })),
   ];
 

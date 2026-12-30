@@ -1,5 +1,6 @@
-import type { SavingsResult, SavingsTarget, UsageInput } from "./types";
-import { calculateUsage, dailyHoursOf, nonNegative } from "./usage";
+import { calculateApplianceCost } from "./tariff";
+import type { SavingsResult, SavingsTarget, Tariff, UsageInput } from "./types";
+import { dailyHoursOf, nonNegative } from "./usage";
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
@@ -26,14 +27,21 @@ function proposedUsage(usage: UsageInput, target: SavingsTarget): UsageInput {
 /**
  * Compares the current usage with a reduced one. The target is clamped to
  * [0, current use], so the saving never exceeds the original consumption.
+ * Both are billed on the same `baseKwh`, so the saving is how much the bill
+ * goes down: bill(before) − bill(after).
  */
 export function simulateSavings(
   usage: UsageInput,
   target: SavingsTarget,
-  pricePerKwh: number,
+  tariff: Tariff,
+  baseKwh = 0,
 ): SavingsResult {
-  const current = calculateUsage(usage, pricePerKwh);
-  const proposed = calculateUsage(proposedUsage(usage, target), pricePerKwh);
+  const current = calculateApplianceCost(usage, tariff, baseKwh);
+  const proposed = calculateApplianceCost(
+    proposedUsage(usage, target),
+    tariff,
+    baseKwh,
+  );
   const monthlyKwhSaved = Math.max(current.monthlyKwh - proposed.monthlyKwh, 0);
   const monthlySaving = Math.max(current.monthlyCost - proposed.monthlyCost, 0);
   return {

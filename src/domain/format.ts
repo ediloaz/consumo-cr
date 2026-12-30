@@ -40,3 +40,29 @@ export function formatKwh(value: number): string {
 export function formatPercent(value: number): string {
   return percentFormatter.format(displayable(value) / 100);
 }
+
+const pricePerKwhFormatter = new Intl.NumberFormat(LOCALE, {
+  style: "currency",
+  currency: "CRC",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+/** A ₡/kWh price with its 2 decimals, as tariffs publish it, e.g. `₡99,70`. */
+export function formatPricePerKwh(value: number): string {
+  return pricePerKwhFormatter.format(displayable(value));
+}
+
+// UTC on both sides: an ISO date never shifts a day, and the server and the
+// browser print the same text.
+const dateFormatter = new Intl.DateTimeFormat(LOCALE, {
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+  timeZone: "UTC",
+});
+
+/** An ISO date (`2026-01-01`) in words, e.g. `1 de enero de 2026`. */
+export function formatDate(isoDate: string): string {
+  return dateFormatter.format(new Date(`${isoDate}T00:00:00Z`));
+}

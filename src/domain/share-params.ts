@@ -1,9 +1,11 @@
 import { DEFAULT_APPLIANCE_SLUG, getAppliance } from "@/data/appliances";
-import { DEFAULT_PRICE_PER_KWH } from "./limits";
+import { DEFAULT_DISTRIBUTOR_ID, getDistributor } from "@/data/tariffs";
+import { DEFAULT_TARIFF_CHOICE } from "./tariff";
 import type {
   Appliance,
   ApplianceConfig,
   SavingsTarget,
+  TariffChoice,
   UsageInput,
   UsageMode,
 } from "./types";
@@ -29,6 +31,9 @@ export const SHARE_PARAMS = {
   minutes: "n",
   daysPerMonth: "d",
   monthlyKwh: "k",
+  /** Distributor id; without it, a `t` rate or the default distributor. */
+  distributor: "e",
+  /** A flat ₡/kWh rate ("Otra"). */
   pricePerKwh: "t",
   /** Minutes taken off the daily use, or the percent cut in label mode. */
   reduction: "r",
@@ -122,6 +127,22 @@ function usageOf(
   return second.ok ? second.value : defaults;
 }
 
+/**
+ * A known distributor wins; otherwise a valid rate is a flat one (links
+ * shared before distributors existed carry only that); otherwise the default.
+ */
+function tariffOf(
+  distributorId: string | null,
+  pricePerKwh: string | null,
+): TariffChoice {
+  if (distributorId && getDistributor(distributorId))
+    return { kind: "distributor", distributorId };
+  const price = validatePricePerKwh(pricePerKwh ?? "");
+  return price.ok
+    ? { kind: "flat", pricePerKwh: price.value }
+    : DEFAULT_TARIFF_CHOICE;
+}
+
 function dailyMinutesOf(usage: UsageInput): number {
   return usage.mode === "power"
     ? dailyHoursOf(usage.hours, usage.minutes) * 60
@@ -172,14 +193,16 @@ export function parseShareParams(
     single(SHARE_PARAMS[field]),
   );
 
-  const price = validatePricePerKwh(single(SHARE_PARAMS.pricePerKwh) ?? "");
   const reduction = validatePricePerKwh(single(SHARE_PARAMS.reduction) ?? "");
   const savingsTarget = reduction.ok ? targetOf(usage, reduction.value) : null;
 
   return {
     applianceSlug: appliance.slug,
     usage,
-    pricePerKwh: price.ok ? price.value : DEFAULT_PRICE_PER_KWH,
+    tariff: tariffOf(
+      single(SHARE_PARAMS.distributor),
+      single(SHARE_PARAMS.pricePerKwh),
+    ),
     ...(savingsTarget ? { savingsTarget } : {}),
   };
 }
@@ -227,8 +250,11 @@ export function serializeShareParams(
     if (value !== undefined && (switched || value !== defaults[field]))
       entries.push([SHARE_PARAMS[field], paramNumber(value)]);
   }
-  if (config.pricePerKwh !== DEFAULT_PRICE_PER_KWH)
-    entries.push([SHARE_PARAMS.pricePerKwh, paramNumber(config.pricePerKwh)]);
+  const { tariff } = config;
+  if (tariff.kind === "flat")
+    entries.push([SHARE_PARAMS.pricePerKwh, paramNumber(tariff.pricePerKwh)]);
+  else if (tariff.distributorId !== DEFAULT_DISTRIBUTOR_ID)
+    entries.push([SHARE_PARAMS.distributor, tariff.distributorId]);
   const reduction = reductionOf(usage, config.savingsTarget);
   if (reduction !== null)
     entries.push([SHARE_PARAMS.reduction, paramNumber(reduction)]);

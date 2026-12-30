@@ -1,6 +1,8 @@
 "use client";
 
 import { formatCrc } from "@/domain/format";
+import { costBase } from "@/domain/tariff";
+import type { CostBase } from "@/domain/types";
 import { ArrowDown } from "lucide-react";
 import { useId, useMemo, useState, type ReactNode } from "react";
 import { AppliancePicker } from "./appliance-picker";
@@ -12,6 +14,7 @@ import {
   resetAppliance,
   selectAppliance,
   setCutPercent,
+  setDistributor,
   setField,
   setMode,
   setNewMinutes,
@@ -27,15 +30,20 @@ export interface CalculatorProps {
   onConfigChange?: (config: CalculatorConfig | null) => void;
   /** What to do with the result (save it, share it), below the savings. */
   actions?: ReactNode;
+  /** What the appliance is billed on top of; a typical home by default. */
+  base?: CostBase;
 }
+
+const TYPICAL_BASE = costBase(0);
 
 export function Calculator({
   initialConfig,
   onConfigChange,
   actions,
+  base = TYPICAL_BASE,
 }: CalculatorProps) {
   const [state, setState] = useState(() => initialState(initialConfig));
-  const view = useMemo(() => deriveView(state), [state]);
+  const view = useMemo(() => deriveView(state, base), [state, base]);
   const ids = {
     picker: useId(),
     usage: useId(),
@@ -68,6 +76,7 @@ export function Calculator({
             view={view}
             onField={(field, text) => update(setField(state, field, text))}
             onMode={(mode) => update(setMode(state, mode))}
+            onDistributor={(id) => update(setDistributor(state, id))}
             onPrice={(text) => update({ ...state, price: text })}
             onReset={() => update(resetAppliance(state))}
           />

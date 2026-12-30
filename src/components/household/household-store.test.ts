@@ -1,6 +1,7 @@
 import {
   EMPTY_HOUSEHOLD,
   HOUSEHOLD_STORAGE_KEY,
+  LEGACY_HOUSEHOLD_STORAGE_KEY,
   serializeHousehold,
   type StoredHousehold,
 } from "@/domain/household-storage";
@@ -8,7 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createHouseholdStore } from "./household-store";
 
 const HOUSEHOLD: StoredHousehold = {
-  pricePerKwh: 100,
+  tariff: { kind: "distributor", distributorId: "jasec" },
   items: [
     {
       id: "a1",
@@ -60,6 +61,46 @@ describe("household store", () => {
     expect(first.household).toEqual(HOUSEHOLD);
     expect(store.getSnapshot()).toBe(first);
     expect(getItem).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads what version 1 saved and moves it over on the next save", () => {
+    const legacy = JSON.stringify({
+      version: 1,
+      pricePerKwh: 120,
+      items: HOUSEHOLD.items,
+    });
+    const storage = memoryStorage({ [LEGACY_HOUSEHOLD_STORAGE_KEY]: legacy });
+    const store = createHouseholdStore(() => storage);
+
+    const migrated = store.getSnapshot().household;
+    expect(migrated).toEqual({
+      tariff: { kind: "flat", pricePerKwh: 120 },
+      items: HOUSEHOLD.items,
+    });
+    // Reading changes nothing.
+    expect(storage.getItem(LEGACY_HOUSEHOLD_STORAGE_KEY)).toBe(legacy);
+
+    store.save(migrated);
+    expect(storage.getItem(HOUSEHOLD_STORAGE_KEY)).toBe(
+      serializeHousehold(migrated),
+    );
+    expect(storage.getItem(LEGACY_HOUSEHOLD_STORAGE_KEY)).toBeNull();
+  });
+
+  it("the new key wins over the old one, and clearing removes both", () => {
+    const storage = memoryStorage({
+      [HOUSEHOLD_STORAGE_KEY]: serializeHousehold(HOUSEHOLD),
+      [LEGACY_HOUSEHOLD_STORAGE_KEY]: JSON.stringify({
+        version: 1,
+        pricePerKwh: 50,
+        items: [],
+      }),
+    });
+    const store = createHouseholdStore(() => storage);
+    expect(store.getSnapshot().household).toEqual(HOUSEHOLD);
+
+    store.clear();
+    expect(storage.length).toBe(0);
   });
 
   it("corrupt data reads as the empty household", () => {

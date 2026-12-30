@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { simulateSavings } from "./savings";
-import type { MonthlyKwhUsage, PowerUsage, SavingsResult } from "./types";
+import type {
+  MonthlyKwhUsage,
+  PowerUsage,
+  SavingsResult,
+  Tariff,
+} from "./types";
 
-const PRICE = 100;
+const PRICE: Tariff = { kind: "flat", pricePerKwh: 100 };
+const FREE: Tariff = { kind: "flat", pricePerKwh: 0 };
 const AIR_CONDITIONER: PowerUsage = {
   mode: "power",
   watts: 1000,
@@ -147,7 +153,7 @@ describe("simulateSavings — zero current use", () => {
     const result = simulateSavings(
       AIR_CONDITIONER,
       { mode: "time", hours: 6, minutes: 0 },
-      0,
+      FREE,
     );
     expectSaving(result, {
       monthlyKwhSaved: 60,

@@ -4,6 +4,7 @@ import {
   EMPTY_HOUSEHOLD,
   HOUSEHOLD_SCHEMA_VERSION,
   HOUSEHOLD_STORAGE_KEY,
+  LEGACY_HOUSEHOLD_STORAGE_KEY,
   MAX_HOUSEHOLD_ITEMS,
   parseStoredHousehold,
   removeHouseholdItem,
@@ -11,6 +12,7 @@ import {
   serializeHousehold,
   type StoredHousehold,
 } from "./household-storage";
+import { DEFAULT_TARIFF_CHOICE } from "./tariff";
 import type { HouseholdItem } from "./types";
 
 const AIR: HouseholdItem = {
@@ -34,20 +36,26 @@ const FRIDGE: HouseholdItem = {
   usage: { mode: "monthlyKwh", monthlyKwh: 30, quantity: 2 },
 };
 
-const HOUSEHOLD: StoredHousehold = { pricePerKwh: 112.5, items: [AIR, FRIDGE] };
+const HOUSEHOLD: StoredHousehold = {
+  tariff: { kind: "flat", pricePerKwh: 112.5 },
+  items: [AIR, FRIDGE],
+};
 
 const raw = (data: unknown) => JSON.stringify(data);
 const saved = (overrides: Record<string, unknown> = {}) =>
   raw({
     version: HOUSEHOLD_SCHEMA_VERSION,
-    pricePerKwh: 100,
+    tariff: { kind: "distributor", distributorId: "cnfl" },
     items: [AIR],
     ...overrides,
   });
+const legacy = (overrides: Record<string, unknown> = {}) =>
+  raw({ version: 1, pricePerKwh: 100, items: [AIR, FRIDGE], ...overrides });
 
 describe("household storage", () => {
   it("the key carries the schema version", () => {
-    expect(HOUSEHOLD_STORAGE_KEY).toBe("consumo-cr:mi-hogar:v1");
+    expect(HOUSEHOLD_STORAGE_KEY).toBe("consumo-cr:mi-hogar:v2");
+    expect(LEGACY_HOUSEHOLD_STORAGE_KEY).toBe("consumo-cr:mi-hogar:v1");
   });
 
   it("reads back what it saved", () => {
@@ -59,14 +67,14 @@ describe("household storage", () => {
   it("saves the version with the data", () => {
     expect(JSON.parse(serializeHousehold(HOUSEHOLD))).toMatchObject({
       version: HOUSEHOLD_SCHEMA_VERSION,
-      pricePerKwh: 112.5,
+      tariff: { kind: "flat", pricePerKwh: 112.5 },
     });
   });
 
   it("saves only the known fields of each item", () => {
     const extra = { ...AIR, note: "x" } as HouseholdItem;
     const data = JSON.parse(
-      serializeHousehold({ pricePerKwh: 100, items: [extra] }),
+      serializeHousehold({ tariff: DEFAULT_TARIFF_CHOICE, items: [extra] }),
     );
     expect(Object.keys(data.items[0])).toEqual([
       "id",
@@ -83,9 +91,9 @@ describe("household storage", () => {
     ["JSON null", "null"],
     ["a number", "42"],
     ["an array", "[]"],
-    ["another version", saved({ version: 2 })],
-    ["an old version as text", saved({ version: "1" })],
-    ["no version", raw({ pricePerKwh: 100, items: [AIR] })],
+    ["a newer version", saved({ version: 3 })],
+    ["a version as text", saved({ version: "2" })],
+    ["no version", raw({ tariff: DEFAULT_TARIFF_CHOICE, items: [AIR] })],
     ["items that are not a list", saved({ items: { 0: AIR } })],
   ])("%s → the empty household", (_, value) => {
     expect(parseStoredHousehold(value)).toEqual(EMPTY_HOUSEHOLD);
@@ -119,15 +127,28 @@ describe("household storage", () => {
 
   it.each<[string, unknown]>([
     ["missing", undefined],
-    ["negative", -10],
-    ["text", "100"],
     ["null", null],
-  ])("a rate that is %s goes back to ₡100", (_, pricePerKwh) => {
-    expect(parseStoredHousehold(saved({ pricePerKwh })).pricePerKwh).toBe(100);
-  });
+    ["an unknown distributor", { kind: "distributor", distributorId: "xyz" }],
+    [
+      "a distributor id that is not text",
+      { kind: "distributor", distributorId: 1 },
+    ],
+    ["a negative rate", { kind: "flat", pricePerKwh: -10 }],
+    ["a rate as text", { kind: "flat", pricePerKwh: "100" }],
+    ["an unknown kind", { kind: "solar", pricePerKwh: 50 }],
+    ["a v1 rate in a v2 household", 120],
+  ])(
+    "a tariff that is %s goes back to the default distributor",
+    (_, tariff) => {
+      expect(parseStoredHousehold(saved({ tariff })).tariff).toEqual(
+        DEFAULT_TARIFF_CHOICE,
+      );
+    },
+  );
 
   it("keeps a zero rate", () => {
-    expect(parseStoredHousehold(saved({ pricePerKwh: 0 })).pricePerKwh).toBe(0);
+    const tariff = { kind: "flat", pricePerKwh: 0 };
+    expect(parseStoredHousehold(saved({ tariff })).tariff).toEqual(tariff);
   });
 
   it.each<[string, unknown]>([
@@ -152,16 +173,57 @@ describe("household storage", () => {
   });
 });
 
+describe("household storage — version 1", () => {
+  it("keeps every appliance and moves the sample rate to the default distributor", () => {
+    expect(parseStoredHousehold(legacy())).toEqual({
+      tariff: DEFAULT_TARIFF_CHOICE,
+      items: [AIR, FRIDGE],
+    });
+  });
+
+  it.each([120, 0, 98.75])(
+    "keeps a typed rate of ₡%s as a flat one",
+    (rate) => {
+      expect(
+        parseStoredHousehold(legacy({ pricePerKwh: rate })).tariff,
+      ).toEqual({
+        kind: "flat",
+        pricePerKwh: rate,
+      });
+    },
+  );
+
+  it.each<[string, unknown]>([
+    ["missing", undefined],
+    ["negative", -10],
+    ["text", "100"],
+  ])("a rate that is %s becomes the default distributor", (_, pricePerKwh) => {
+    expect(parseStoredHousehold(legacy({ pricePerKwh })).tariff).toEqual(
+      DEFAULT_TARIFF_CHOICE,
+    );
+  });
+
+  it("saves it back in the new shape", () => {
+    const migrated = parseStoredHousehold(legacy({ pricePerKwh: 120 }));
+    expect(JSON.parse(serializeHousehold(migrated))).toEqual({
+      version: 2,
+      tariff: { kind: "flat", pricePerKwh: 120 },
+      items: [AIR, FRIDGE],
+    });
+  });
+});
+
 describe("household changes", () => {
   it("adds at the end", () => {
     expect(
-      addHouseholdItem({ pricePerKwh: 100, items: [AIR] }, FRIDGE).items,
+      addHouseholdItem({ tariff: DEFAULT_TARIFF_CHOICE, items: [AIR] }, FRIDGE)
+        .items,
     ).toEqual([AIR, FRIDGE]);
   });
 
   it("a full household stays as it is", () => {
     const full: StoredHousehold = {
-      pricePerKwh: 100,
+      tariff: DEFAULT_TARIFF_CHOICE,
       items: Array.from({ length: MAX_HOUSEHOLD_ITEMS }, (_, i) => ({
         ...AIR,
         id: `i${i}`,

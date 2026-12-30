@@ -1,5 +1,6 @@
 "use client";
 
+import { blockRange } from "@/components/calculator/display";
 import { usageSummary } from "@/components/calculator/results-panel";
 import { errorMessage } from "@/components/calculator/messages";
 import { toFieldText } from "@/components/calculator/state";
@@ -8,19 +9,37 @@ import { Button } from "@/components/ui/button";
 import { cx } from "@/components/ui/cx";
 import { NumberField } from "@/components/ui/number-field";
 import { getAppliance } from "@/data/appliances";
-import { formatCrc, formatKwh, formatPercent } from "@/domain/format";
+import { DISTRIBUTORS, getDistributor } from "@/data/tariffs";
+import {
+  formatCrc,
+  formatKwh,
+  formatPercent,
+  formatPricePerKwh,
+} from "@/domain/format";
 import { summarizeHousehold } from "@/domain/household";
 import type { StoredHousehold } from "@/domain/household-storage";
+import { DEFAULT_PRICE_PER_KWH } from "@/domain/limits";
+import { resolveTariff, tariffPosition } from "@/domain/tariff";
 import type {
   HouseholdEntry,
   HouseholdItem,
   HouseholdSummary,
+  TariffChoice,
 } from "@/domain/types";
 import { validatePricePerKwh } from "@/domain/validation";
 import { House, Info, Pencil, Trash, Zap } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
 export const HOUSEHOLD_ID = "mi-hogar";
+
+/** Select value of the hand-typed rate; no distributor uses it. */
+const OTHER = "otra";
+
+/** A tariff in a few words: the distributor, or the rate, e.g. `₡120/kWh`. */
+export function tariffLabel(tariff: TariffChoice): string {
+  if (tariff.kind === "flat") return `${formatCrc(tariff.pricePerKwh)}/kWh`;
+  return getDistributor(tariff.distributorId)?.name ?? tariff.distributorId;
+}
 
 export interface HouseholdPanelProps {
   household: StoredHousehold;
@@ -30,7 +49,7 @@ export interface HouseholdPanelProps {
   editingId: string | null;
   onEdit: (item: HouseholdItem) => void;
   onRemove: (item: HouseholdItem) => void;
-  onRate: (pricePerKwh: number) => void;
+  onTariff: (tariff: TariffChoice) => void;
   onClear: () => void;
 }
 
@@ -41,13 +60,16 @@ export function HouseholdPanel({
   editingId,
   onEdit,
   onRemove,
-  onRate,
+  onTariff,
   onClear,
 }: HouseholdPanelProps) {
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const [message, setMessage] = useState("");
-  const summary = summarizeHousehold(household.items, household.pricePerKwh);
+  const summary = summarizeHousehold(
+    household.items,
+    resolveTariff(household.tariff),
+  );
   const empty = household.items.length === 0;
 
   const remove = (item: HouseholdItem) => {
@@ -105,8 +127,8 @@ export function HouseholdPanel({
       ) : (
         <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-8">
           <div className="min-w-0 space-y-5">
-            <Totals summary={summary} />
-            <RateField pricePerKwh={household.pricePerKwh} onRate={onRate} />
+            <Totals summary={summary} tariff={household.tariff} />
+            <TariffField tariff={household.tariff} onTariff={onTariff} />
           </div>
           <ol
             aria-label="Equipos de Mi hogar, de mayor a menor consumo"
@@ -141,7 +163,40 @@ export function HouseholdPanel({
   );
 }
 
-function Totals({ summary }: { summary: HouseholdSummary }) {
+/** How the total is billed, so the per-appliance amounts make sense. */
+function BillNote({
+  summary,
+  tariff,
+}: {
+  summary: HouseholdSummary;
+  tariff: TariffChoice;
+}) {
+  const resolved = resolveTariff(tariff);
+  const distributor =
+    tariff.kind === "distributor" ? getDistributor(tariff.distributorId) : null;
+  if (resolved.kind !== "blocks" || !distributor || summary.monthlyKwh <= 0)
+    return null;
+  const block = tariffPosition(summary.monthlyKwh, resolved);
+  return (
+    <p className="mt-3 text-xs text-ink-muted">
+      Factura por bloques de la tarifa residencial de {distributor.name}: con{" "}
+      {formatKwh(summary.monthlyKwh)} al mes, tu hogar llega al bloque de{" "}
+      {blockRange(block)}
+      {block.pricePerKwh > 0
+        ? ` (${formatPricePerKwh(block.pricePerKwh)} el kWh)`
+        : ""}
+      . Cada equipo paga su parte según la energía que usa.
+    </p>
+  );
+}
+
+function Totals({
+  summary,
+  tariff,
+}: {
+  summary: HouseholdSummary;
+  tariff: TariffChoice;
+}) {
   const top = summary.topEntry;
   return (
     <div>
@@ -173,38 +228,87 @@ function Totals({ summary }: { summary: HouseholdSummary }) {
           </span>
         </p>
       ) : null}
+      <BillNote summary={summary} tariff={tariff} />
     </div>
   );
 }
 
-/** The common rate. The text is kept as typed; the household takes it once valid. */
-function RateField({
-  pricePerKwh,
-  onRate,
+/**
+ * The common tariff: a distributor, or "Otra" with a rate. The rate text is
+ * kept as typed, and the last valid one comes back when "Otra" is picked again.
+ */
+function TariffField({
+  tariff,
+  onTariff,
 }: {
-  pricePerKwh: number;
-  onRate: (pricePerKwh: number) => void;
+  tariff: TariffChoice;
+  onTariff: (tariff: TariffChoice) => void;
 }) {
+  const selectId = useId();
+  const hintId = useId();
   const [draft, setDraft] = useState<string | null>(null);
-  const text = draft ?? toFieldText(pricePerKwh);
+  const [lastPrice, setLastPrice] = useState(
+    tariff.kind === "flat" ? tariff.pricePerKwh : DEFAULT_PRICE_PER_KWH,
+  );
+  const text =
+    draft ??
+    toFieldText(tariff.kind === "flat" ? tariff.pricePerKwh : lastPrice);
   const check = validatePricePerKwh(text);
 
   return (
-    <NumberField
-      label="Tarifa común"
-      unit="₡/kWh"
-      unitName="colones por kilovatio hora"
-      inputMode="decimal"
-      value={text}
-      onValueChange={(next) => {
-        setDraft(next);
-        const valid = validatePricePerKwh(next);
-        if (valid.ok) onRate(valid.value);
-      }}
-      error={check.ok ? undefined : errorMessage(check.error)}
-      hint="Se aplica a todos los equipos de Mi hogar."
-      controlClassName="max-w-48"
-    />
+    <div className="space-y-4">
+      <div>
+        <label
+          htmlFor={selectId}
+          className="mb-1.5 block text-sm font-medium text-ink"
+        >
+          Tarifa común
+        </label>
+        <select
+          id={selectId}
+          aria-describedby={hintId}
+          value={tariff.kind === "flat" ? OTHER : tariff.distributorId}
+          onChange={(event) => {
+            const value = event.target.value;
+            onTariff(
+              value === OTHER
+                ? { kind: "flat", pricePerKwh: lastPrice }
+                : { kind: "distributor", distributorId: value },
+            );
+            setDraft(null);
+          }}
+          className="h-control w-full max-w-64 rounded-md bg-surface px-3 text-base font-medium text-ink ring-1 ring-line-strong ring-inset focus-visible:ring-2 focus-visible:ring-primary"
+        >
+          {DISTRIBUTORS.map((distributor) => (
+            <option key={distributor.id} value={distributor.id}>
+              {distributor.name}
+            </option>
+          ))}
+          <option value={OTHER}>Otra (precio por kWh)</option>
+        </select>
+        <p id={hintId} className="mt-1 text-xs text-ink-muted">
+          Se aplica a todos los equipos de Mi hogar.
+        </p>
+      </div>
+      {tariff.kind === "flat" ? (
+        <NumberField
+          label="Precio por kWh"
+          unit="₡/kWh"
+          unitName="colones por kilovatio hora"
+          inputMode="decimal"
+          value={text}
+          onValueChange={(next) => {
+            setDraft(next);
+            const valid = validatePricePerKwh(next);
+            if (!valid.ok) return;
+            setLastPrice(valid.value);
+            onTariff({ kind: "flat", pricePerKwh: valid.value });
+          }}
+          error={check.ok ? undefined : errorMessage(check.error)}
+          controlClassName="max-w-48"
+        />
+      ) : null}
+    </div>
   );
 }
 

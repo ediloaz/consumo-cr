@@ -1,12 +1,28 @@
 import { DEFAULT_APPLIANCE_SLUG, getAppliance } from "@/data/appliances";
+import {
+  DEFAULT_DISTRIBUTOR_ID,
+  getDistributor,
+  type Distributor,
+} from "@/data/tariffs";
 import { DEFAULT_PRICE_PER_KWH } from "@/domain/limits";
 import { simulateSavings } from "@/domain/savings";
+import {
+  calculateApplianceCost,
+  costBase,
+  DEFAULT_TARIFF_CHOICE,
+  resolveTariff,
+  tariffPosition,
+  type TariffPosition,
+} from "@/domain/tariff";
 import type {
   Appliance,
   ApplianceConfig,
+  CostBase,
   PowerUsage,
   SavingsResult,
   SavingsTarget,
+  Tariff,
+  TariffChoice,
   UsageInput,
   UsageMode,
   UsageResult,
@@ -31,6 +47,9 @@ export interface CalculatorState {
   applianceSlug: string;
   mode: UsageMode;
   fields: FieldDrafts;
+  /** Chosen distributor, or `null` for "Otra" and its own rate. */
+  distributorId: string | null;
+  /** Text of the "Otra" rate; kept while a distributor is chosen. */
   price: string;
   /** Minutes taken off the daily use (power mode simulator). */
   cutMinutes: number;
@@ -50,8 +69,19 @@ export interface PercentSavings {
   percent: number;
 }
 
+/** Where the appliance takes the bill: the base plus its own consumption. */
+export interface BillPosition {
+  totalKwh: number;
+  block: TariffPosition;
+}
+
 export interface CalculatorView {
   appliance: Appliance;
+  /** `null` for "Otra". */
+  distributor: Distributor | null;
+  base: CostBase;
+  /** The block the appliance reaches; `null` with a flat rate or an error. */
+  position: BillPosition | null;
   usage: UsageInput | null;
   errors: UsageErrors;
   priceError: ValidationErrorCode | null;
@@ -147,14 +177,20 @@ function suggestedCut(appliance: Appliance, usage: UsageInput): number {
 
 export function initialState(config: CalculatorConfig): CalculatorState {
   const appliance = applianceOf(config.applianceSlug);
-  const { usage, savingsTarget } = config;
+  const { usage, savingsTarget, tariff } = config;
   const currentMinutes =
     usage.mode === "power" ? dailyHoursOf(usage.hours, usage.minutes) * 60 : 0;
   return {
     applianceSlug: appliance.slug,
     mode: usage.mode,
     fields: fieldsFor(appliance, usage),
-    price: toFieldText(config.pricePerKwh),
+    distributorId:
+      tariff.kind === "distributor"
+        ? (getDistributor(tariff.distributorId)?.id ?? DEFAULT_DISTRIBUTOR_ID)
+        : null,
+    price: toFieldText(
+      tariff.kind === "flat" ? tariff.pricePerKwh : DEFAULT_PRICE_PER_KWH,
+    ),
     cutMinutes:
       savingsTarget?.mode === "time"
         ? currentMinutes -
@@ -167,25 +203,43 @@ export function initialState(config: CalculatorConfig): CalculatorState {
   };
 }
 
-/** Starting point of an appliance with the sample rate. */
+/** Starting point of an appliance with the default distributor. */
 export function configForAppliance(slug: string): CalculatorConfig {
   const appliance = applianceOf(slug);
   return {
     applianceSlug: appliance.slug,
     usage: appliance.defaults,
-    pricePerKwh: DEFAULT_PRICE_PER_KWH,
+    tariff: DEFAULT_TARIFF_CHOICE,
   };
 }
 
-/** New appliance, with its own defaults; the rate is shared, so it stays. */
+/** New appliance, with its own defaults; the tariff is shared, so it stays. */
 export function selectAppliance(
   state: CalculatorState,
   slug: string,
 ): CalculatorState {
-  return { ...initialState(configForAppliance(slug)), price: state.price };
+  return {
+    ...initialState(configForAppliance(slug)),
+    distributorId: state.distributorId,
+    price: state.price,
+  };
 }
 
-/** Back to the defaults of the current appliance, keeping the rate. */
+/** A distributor, or `null` for "Otra"; the typed rate stays for next time. */
+export function setDistributor(
+  state: CalculatorState,
+  distributorId: string | null,
+): CalculatorState {
+  return {
+    ...state,
+    distributorId:
+      distributorId === null
+        ? null
+        : (getDistributor(distributorId)?.id ?? null),
+  };
+}
+
+/** Back to the defaults of the current appliance, keeping the tariff. */
 export function resetAppliance(state: CalculatorState): CalculatorState {
   return selectAppliance(state, state.applianceSlug);
 }
@@ -262,7 +316,8 @@ function savingsFor(
   state: CalculatorState,
   appliance: Appliance,
   usage: UsageInput,
-  price: number,
+  tariff: Tariff,
+  base: CostBase,
 ): NonNullable<CalculatorView["savings"]> {
   let control: TimeSavings | PercentSavings;
   if (usage.mode === "power") {
@@ -278,7 +333,7 @@ function savingsFor(
   }
   return {
     control,
-    result: simulateSavings(usage, targetOf(control), price),
+    result: simulateSavings(usage, targetOf(control), tariff, base.kWh),
   };
 }
 
@@ -318,38 +373,63 @@ export function withoutSuggestedSavings(
     : config;
 }
 
-/** Everything the UI shows, derived from the form state on every render. */
-export function deriveView(state: CalculatorState): CalculatorView {
+/**
+ * Everything the UI shows, derived from the form state on every render. The
+ * appliance is billed on `base`: the rest of Mi hogar or a typical home.
+ */
+export function deriveView(
+  state: CalculatorState,
+  base: CostBase = costBase(0),
+): CalculatorView {
   const appliance = applianceOf(state.applianceSlug);
+  const distributor =
+    state.distributorId === null
+      ? null
+      : (getDistributor(state.distributorId) ?? null);
   const usage = validateUsage(draftOf(state));
-  const price = validatePricePerKwh(state.price);
+  // The typed rate only matters, and can only be wrong, with "Otra".
+  const price = distributor ? null : validatePricePerKwh(state.price);
   const errors = usage.ok ? {} : usage.errors;
-  const priceError = price.ok ? null : price.error;
+  const priceError = price && !price.ok ? price.error : null;
+  const empty = {
+    appliance,
+    distributor,
+    base,
+    position: null,
+    errors,
+    priceError,
+    result: null,
+    savings: null,
+    config: null,
+  };
 
-  if (!usage.ok || !price.ok) {
-    return {
-      appliance,
-      usage: usage.ok ? usage.value : null,
-      errors,
-      priceError,
-      result: null,
-      savings: null,
-      config: null,
-    };
-  }
+  if (!usage.ok) return { ...empty, usage: null };
+  if (price && !price.ok) return { ...empty, usage: usage.value };
 
-  const savings = savingsFor(state, appliance, usage.value, price.value);
+  const choice: TariffChoice = distributor
+    ? { kind: "distributor", distributorId: distributor.id }
+    : { kind: "flat", pricePerKwh: price?.ok ? price.value : 0 };
+  const tariff = resolveTariff(choice);
+  const result = calculateApplianceCost(usage.value, tariff, base.kWh);
+  const savings = savingsFor(state, appliance, usage.value, tariff, base);
+  const totalKwh = base.kWh + result.monthlyKwh;
   return {
     appliance,
+    distributor,
+    base,
+    position:
+      tariff.kind === "blocks"
+        ? { totalKwh, block: tariffPosition(totalKwh, tariff) }
+        : null,
     usage: usage.value,
     errors,
     priceError,
-    result: calculateUsage(usage.value, price.value),
+    result,
     savings,
     config: {
       applianceSlug: appliance.slug,
       usage: usage.value,
-      pricePerKwh: price.value,
+      tariff: choice,
       savingsTarget: targetOf(savings.control),
     },
   };

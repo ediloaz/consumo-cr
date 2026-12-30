@@ -1,3 +1,6 @@
+import { formatKwh } from "@/domain/format";
+import type { TariffPosition } from "@/domain/tariff";
+
 const numberFormatter = new Intl.NumberFormat("es-CR", {
   maximumFractionDigits: 2,
 });
@@ -33,4 +36,11 @@ export function speakDuration(totalMinutes: number): string {
     minutes > 0 || hours === 0 ? plural(minutes, "minuto", "minutos") : null,
   ];
   return parts.filter(Boolean).join(" ");
+}
+
+/** A tariff block as the schedule names it, e.g. `251 a 370 kWh` or `371 kWh y más`. */
+export function blockRange(block: TariffPosition): string {
+  return block.upToKwh === null
+    ? `${formatKwh(block.fromKwh)} y más`
+    : `${block.fromKwh} a ${formatKwh(block.upToKwh)}`;
 }

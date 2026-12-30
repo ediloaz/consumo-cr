@@ -9,6 +9,7 @@ import {
 import {
   HOUSEHOLD_ID,
   HouseholdPanel,
+  tariffLabel,
 } from "@/components/household/household-panel";
 import {
   householdStore,
@@ -17,7 +18,6 @@ import {
 import { ShareActions } from "@/components/share/share-actions";
 import { Button } from "@/components/ui/button";
 import { getAppliance } from "@/data/appliances";
-import { formatCrc } from "@/domain/format";
 import {
   addHouseholdItem,
   MAX_HOUSEHOLD_ITEMS,
@@ -26,7 +26,9 @@ import {
 } from "@/domain/household-storage";
 import { parseShareParams, serializeShareParams } from "@/domain/share-params";
 import { buildShareText } from "@/domain/share-text";
-import type { HouseholdItem } from "@/domain/types";
+import { costBase, sameTariffChoice } from "@/domain/tariff";
+import type { CostBase, HouseholdItem } from "@/domain/types";
+import { calculateUsage } from "@/domain/usage";
 import { SITE_URL } from "@/site";
 import { HousePlus, Pencil, Save } from "lucide-react";
 import { useSearchParams } from "next/navigation";
@@ -34,6 +36,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -104,6 +107,17 @@ export function CalculatorApp({ initialConfig }: CalculatorAppProps) {
     household.items.find((item) => item.id === editingId) ?? null;
   const full = household.items.length >= MAX_HOUSEHOLD_ITEMS;
 
+  // The appliance in the calculator is billed on top of the rest of Mi hogar:
+  // every other appliance, or all of them when it is a new one.
+  const restKwh = household.items.reduce(
+    (sum, item) =>
+      item.id === editingId
+        ? sum
+        : sum + calculateUsage(item.usage, 0).monthlyKwh,
+    0,
+  );
+  const base = useMemo(() => costBase(restKwh), [restKwh]);
+
   const load = useCallback(
     (config: CalculatorConfig, editing: string | null) => {
       setLoaded((previous) => ({ config, key: previous.key + 1 }));
@@ -135,13 +149,13 @@ export function CalculatorApp({ initialConfig }: CalculatorAppProps) {
   const add = () => {
     if (!current) return;
     const name = applianceName(current.applianceSlug);
-    // An empty household takes the rate in use; otherwise it keeps its own.
-    const base =
+    // An empty household takes the tariff in use; otherwise it keeps its own.
+    const target =
       household.items.length === 0
-        ? { ...household, pricePerKwh: current.pricePerKwh }
+        ? { ...household, tariff: current.tariff }
         : household;
     householdStore.save(
-      addHouseholdItem(base, {
+      addHouseholdItem(target, {
         id: newItemId(),
         applianceSlug: current.applianceSlug,
         name,
@@ -149,9 +163,9 @@ export function CalculatorApp({ initialConfig }: CalculatorAppProps) {
       }),
     );
     announce(
-      base.pricePerKwh === current.pricePerKwh
+      sameTariffChoice(target.tariff, current.tariff)
         ? `Agregaste ${name} a Mi hogar.`
-        : `Agregaste ${name} a Mi hogar, que usa su tarifa común de ${formatCrc(base.pricePerKwh)}/kWh.`,
+        : `Agregaste ${name} a Mi hogar, que usa su tarifa común: ${tariffLabel(target.tariff)}.`,
     );
   };
 
@@ -165,8 +179,8 @@ export function CalculatorApp({ initialConfig }: CalculatorAppProps) {
         name,
         usage: current.usage,
       }),
-      // The item was loaded with the common rate: a new one is a choice.
-      pricePerKwh: current.pricePerKwh,
+      // The item was loaded with the common tariff: a new one is a choice.
+      tariff: current.tariff,
     });
     setEditingId(null);
     announce(`Guardaste los cambios de ${name} en Mi hogar.`);
@@ -183,7 +197,7 @@ export function CalculatorApp({ initialConfig }: CalculatorAppProps) {
       {
         applianceSlug: item.applianceSlug,
         usage: item.usage,
-        pricePerKwh: household.pricePerKwh,
+        tariff: household.tariff,
       },
       item.id,
     );
@@ -225,6 +239,7 @@ export function CalculatorApp({ initialConfig }: CalculatorAppProps) {
         key={loaded.key}
         initialConfig={loaded.config}
         onConfigChange={setCurrent}
+        base={base}
         actions={
           <ResultActions
             config={current}
@@ -232,6 +247,7 @@ export function CalculatorApp({ initialConfig }: CalculatorAppProps) {
             full={full}
             notice={notice}
             fallbackSlug={fallbackSlug}
+            base={base}
             onAdd={add}
             onSave={saveEdit}
           />
@@ -245,9 +261,7 @@ export function CalculatorApp({ initialConfig }: CalculatorAppProps) {
           editingId={editingItem?.id ?? null}
           onEdit={edit}
           onRemove={remove}
-          onRate={(pricePerKwh) =>
-            householdStore.save({ ...household, pricePerKwh })
-          }
+          onTariff={(tariff) => householdStore.save({ ...household, tariff })}
           onClear={() => {
             setEditingId(null);
             householdStore.clear();
@@ -264,6 +278,7 @@ function ResultActions({
   full,
   notice,
   fallbackSlug,
+  base,
   onAdd,
   onSave,
 }: {
@@ -272,6 +287,7 @@ function ResultActions({
   full: boolean;
   notice: Notice | null;
   fallbackSlug: string;
+  base: CostBase;
   onAdd: () => void;
   onSave: () => void;
 }) {
@@ -329,7 +345,7 @@ function ResultActions({
       {config ? (
         <div className="border-t border-line pt-5">
           <ShareActions
-            text={buildShareText(config, SITE_URL)}
+            text={buildShareText(config, SITE_URL, base.kWh)}
             query={serializeShareParams(
               withoutSuggestedSavings(config),
               fallbackSlug,

@@ -88,6 +88,7 @@ describe("calculator state", () => {
   test("a wrong rate blocks the result", () => {
     const state = {
       ...initialState(configForAppliance("laptop")),
+      distributorId: null,
       price: "-1",
     };
     const view = deriveView(state);

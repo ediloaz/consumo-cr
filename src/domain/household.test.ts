@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { summarizeHousehold } from "./household";
-import type { HouseholdItem, UsageInput } from "./types";
+import type { HouseholdItem, Tariff, UsageInput } from "./types";
 
-const PRICE = 100;
+const PRICE: Tariff = { kind: "flat", pricePerKwh: 100 };
+const FREE: Tariff = { kind: "flat", pricePerKwh: 0 };
 
 function item(id: string, usage: UsageInput): HouseholdItem {
   return { id, applianceSlug: id, name: id, usage };
@@ -97,7 +98,7 @@ describe("summarizeHousehold", () => {
   });
 
   it("a zero rate keeps kWh and shares but costs nothing", () => {
-    const summary = summarizeHousehold(ACCEPTANCE_HOUSEHOLD, 0);
+    const summary = summarizeHousehold(ACCEPTANCE_HOUSEHOLD, FREE);
     expect(summary.monthlyKwh).toBeCloseTo(372);
     expect(summary.monthlyCost).toBe(0);
     expect(summary.topEntry?.item.id).toBe("ac");
