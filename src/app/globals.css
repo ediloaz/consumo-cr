@@ -1,1 +1,203 @@
 @import "tailwindcss";
+
+/*
+ * Design tokens. The default Tailwind palette, radii and shadows are reset on
+ * purpose: components can only use the semantic names below. Every text and
+ * background pair used by the UI meets WCAG AA.
+ */
+@theme {
+  --color-*: initial;
+
+  /* Light surfaces */
+  --color-canvas: #f5f7f6;
+  --color-surface: #ffffff;
+  --color-sunken: #ecf1ee;
+  --color-line: #dce4e0;
+  --color-line-strong: #71817a;
+
+  /* Text */
+  --color-ink: #0e1a2b;
+  --color-ink-muted: #4a5769;
+
+  /* Brand: emerald for actions, electric lime only as a fill under dark text */
+  --color-primary: #047857;
+  --color-primary-hover: #065f46;
+  --color-primary-soft: #e1f3eb;
+  --color-on-primary-soft: #04563f;
+  --color-on-primary: #ffffff;
+  --color-lime: #c5f23a;
+  --color-lime-soft: #effbcc;
+
+  /* Night panel: the results */
+  --color-night: #0c1828;
+  --color-night-raised: #16263a;
+  --color-night-line: #2a3b51;
+  --color-night-muted: #a7b5c6;
+  --color-night-bar: #5d6f86;
+
+  --color-danger: #b42318;
+  --color-danger-soft: #fdeceb;
+  --color-white: #ffffff;
+
+  --font-*: initial;
+
+  --radius-*: initial;
+  --radius-xs: 0.25rem;
+  --radius-sm: 0.375rem;
+  --radius-md: 0.625rem;
+  --radius-lg: 0.875rem;
+  --radius-xl: 1.25rem;
+  --radius-full: 999px;
+
+  --shadow-*: initial;
+  --shadow-soft:
+    0 1px 2px rgb(14 26 43 / 0.06), 0 6px 16px -10px rgb(14 26 43 / 0.18);
+  --shadow-panel:
+    0 1px 2px rgb(14 26 43 / 0.08), 0 24px 48px -28px rgb(14 26 43 / 0.45);
+  --shadow-thumb: 0 1px 3px rgb(14 26 43 / 0.35);
+
+  /* 44 px main controls, 24 px minimum target */
+  --spacing-control: 2.75rem;
+  --spacing-tap: 1.5rem;
+  --container-page: 74rem;
+
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@theme inline {
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-display:
+    var(--font-space-grotesk), var(--font-inter), ui-sans-serif, sans-serif;
+}
+
+@layer base {
+  :root {
+    color-scheme: light;
+    --motion-fast: 140ms;
+    --motion-base: 320ms;
+  }
+
+  html {
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /*
+   * Below the two-column layout the monthly cost bar sticks to the bottom of
+   * the viewport: a focused field must never end up hidden behind it.
+   */
+  @media (width < 64rem) {
+    html {
+      scroll-padding-bottom: 6rem;
+    }
+  }
+
+  body {
+    font-family: var(--font-sans);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+    letter-spacing: -0.01em;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--color-primary);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background-color: var(--color-lime);
+    color: var(--color-ink);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+/*
+ * Native range input. The filled part of the track comes from `--range-fill`
+ * (0–100 %), set inline by the component.
+ */
+@utility range-input {
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+  height: var(--spacing-control);
+  width: 100%;
+  --range-track: linear-gradient(
+    to right,
+    var(--range-color, var(--color-primary)) var(--range-fill, 0%),
+    var(--range-rest, var(--color-sunken)) var(--range-fill, 0%)
+  );
+
+  &:focus-visible {
+    outline: none;
+  }
+
+  &:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+
+  &::-webkit-slider-runnable-track {
+    height: 0.375rem;
+    border-radius: var(--radius-full);
+    background: var(--range-track);
+  }
+
+  &::-moz-range-track {
+    height: 0.375rem;
+    border-radius: var(--radius-full);
+    background: var(--range-track);
+  }
+
+  &::-webkit-slider-thumb {
+    appearance: none;
+    margin-top: -0.5625rem;
+    width: 1.5rem;
+    height: 1.5rem;
+    border-radius: var(--radius-full);
+    border: 2px solid var(--range-color, var(--color-primary));
+    background: var(--color-white);
+    box-shadow: var(--shadow-thumb);
+    transition: transform var(--motion-fast) var(--ease-out-soft);
+  }
+
+  &::-moz-range-thumb {
+    width: 1.25rem;
+    height: 1.25rem;
+    border-radius: var(--radius-full);
+    border: 2px solid var(--range-color, var(--color-primary));
+    background: var(--color-white);
+    box-shadow: var(--shadow-thumb);
+  }
+
+  &:active::-webkit-slider-thumb {
+    transform: scale(1.12);
+  }
+
+  &:focus-visible::-webkit-slider-thumb {
+    outline: 3px solid var(--range-focus, var(--color-primary));
+    outline-offset: 2px;
+  }
+
+  &:focus-visible::-moz-range-thumb {
+    outline: 3px solid var(--range-focus, var(--color-primary));
+    outline-offset: 2px;
+  }
+}
