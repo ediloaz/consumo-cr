@@ -19,9 +19,11 @@ export function ContentSection({
   children: ReactNode;
 }) {
   return (
+    // Below the calculator, so the browser skips its layout and paint until
+    // it scrolls near the viewport.
     <section
       aria-labelledby={id}
-      className="scroll-mt-6 border-t border-line pt-10 sm:pt-12"
+      className="scroll-mt-6 border-t border-line pt-10 [contain-intrinsic-size:auto_40rem] [content-visibility:auto] sm:pt-12"
     >
       <h2
         id={id}
